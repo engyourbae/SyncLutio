@@ -8,5 +8,5 @@ window.SYNCLUTIO = {
   stun: ['stun:stun.l.google.com:19302', 'stun:stun1.l.google.com:19302'],
   chunk: 64 * 1024,
   maxText: 20000,
-  version: '1.0.0'
+  version: '1.1.0'
 };

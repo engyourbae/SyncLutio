@@ -1,9 +1,9 @@
 /* SyncLutio service worker: cache shell agar bisa dibuka offline + penerima menu Bagikan (Android). */
-const V = 'synclutio-shell-v1.0.0';
+const V = 'synclutio-shell-v1.1.0';
 const SHARE = 'synclutio-share';
 const SHELL = [
   './', 'index.html', 'manifest.webmanifest', 'css/app.css',
-  'js/config.js', 'js/app.js', 'js/rtc.js', 'js/util.js', 'js/qr.js', 'js/zip.js',
+  'js/config.js', 'js/app.js', 'js/rtc.js', 'js/util.js', 'js/qr.js', 'js/zip.js', 'js/store.js',
   'js/vendor/peerjs.min.js', 'js/vendor/qrcode.js', 'js/vendor/jsqr.js',
   'fonts/bricolage.woff2', 'fonts/jetbrains-mono-latin-400-normal.woff2', 'fonts/jetbrains-mono-latin-600-normal.woff2',
   'icons/favicon.svg', 'icons/icon-192.png', 'icons/icon-512.png'

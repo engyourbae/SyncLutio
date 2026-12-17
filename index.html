@@ -85,6 +85,7 @@
   <symbol id="i-play" viewBox="0 0 24 24"><path d="M8 5.5v13l11-6.5z"/></symbol>
   <symbol id="i-ext" viewBox="0 0 24 24"><path d="M14 4h6v6M20 4l-9 9M18 14v5H5V6h5"/></symbol>
   <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+  <symbol id="i-alert" viewBox="0 0 24 24"><path d="M12 4l9 16H3zM12 10v4M12 17v.01"/></symbol>
   <symbol id="i-zip" viewBox="0 0 24 24"><path d="M12 4v10M7.5 10l4.5 4.5 4.5-4.5M5 19h14"/></symbol>
 </svg>
 
@@ -98,6 +99,7 @@
     </a>
     <div class="top-r">
       <span id="pill" class="pill" hidden></span>
+      <button id="btn-leave-top" class="btn sm out-danger" hidden type="button"><svg class="i"><use href="#i-logout"/></svg><span>Keluar</span></button>
       <button id="btn-install" class="btn sm ghost" hidden type="button"><svg class="i"><use href="#i-down"/></svg><span>Pasang</span></button>
       <button id="btn-settings" class="icon-btn" type="button" aria-label="Pengaturan"><svg class="i"><use href="#i-sliders"/></svg></button>
     </div>
@@ -149,10 +151,10 @@
       </div>
       <dl class="safe-list">
         <div><dt><svg class="i"><use href="#i-link"/></svg>Langsung antar-perangkat</dt><dd>File berjalan lewat sambungan peer-to-peer (WebRTC). Tidak diunggah dan tidak disimpan di server mana pun.</dd></div>
-        <div><dt><svg class="i"><use href="#i-lock"/></svg>Terenkripsi</dt><dd>Seluruh data dienkripsi oleh WebRTC (DTLS) selama di perjalanan.</dd></div>
+        <div><dt><svg class="i"><use href="#i-lock"/></svg>Terenkripsi</dt><dd>Seluruh data dienkripsi ujung ke ujung oleh WebRTC (DTLS). Tiap sambungan punya kode verifikasi 6 digit: kalau angkanya sama di dua layar, tidak ada pihak ketiga di tengah.</dd></div>
         <div><dt><svg class="i"><use href="#i-shield"/></svg>Host yang memutuskan</dt><dd>Setiap perangkat yang ingin masuk harus kamu setujui dulu. Kode acak, dibuat baru setiap ruang.</dd></div>
         <div><dt><svg class="i"><use href="#i-wifi"/></svg>Satu WiFi</dt><dd>Biasanya tersambung lewat jaringan lokal, dan lencana di daftar perangkat menunjukkan jenis sambungannya. Aktifkan Mode lokal ketat di Pengaturan untuk membatasi ke jaringan yang sama.</dd></div>
-        <div><dt><svg class="i"><use href="#i-eye"/></svg>Tanpa akun, tanpa pelacak</dt><dd>Tidak ada login, iklan, cookie, atau analitik. File hanya hidup di memori browser dan hilang saat tab ditutup.</dd></div>
+        <div><dt><svg class="i"><use href="#i-eye"/></svg>Tanpa akun, tanpa pelacak</dt><dd>Tidak ada login, iklan, cookie, atau analitik. Riwayat disimpan sementara di browser agar selamat dari refresh, lalu dihapus permanen saat kamu menekan Keluar.</dd></div>
         <div><dt><svg class="i"><use href="#i-file"/></svg>Terbuka untuk diperiksa</dt><dd>Seluruh kode berjalan di browsermu tanpa proses build, jadi bisa kamu baca langsung lewat View Source.</dd></div>
       </dl>
       <p class="muted small note">Satu hal yang perlu diketahui: server perkenalan (PeerJS) hanya mempertemukan dua perangkat. Ia melihat kode ruang dan alamat jaringan, tetapi tidak pernah melihat isi file. WiFi publik dengan "AP isolation" bisa memblokir sambungan langsung.</p>
@@ -166,7 +168,7 @@
       <p class="label mono" id="wait-label">MENGHUBUNGKAN</p>
       <h2 id="wait-title">Menghubungkan…</h2>
       <p class="muted" id="wait-text"></p>
-      <button id="btn-wait-cancel" class="btn" type="button">Batal</button>
+      <div class="row center"><button id="btn-wait-retry" class="btn primary" type="button" hidden>Coba lagi</button><button id="btn-wait-cancel" class="btn" type="button">Batal</button></div>
     </div>
   </section>
 
@@ -189,6 +191,7 @@
         <div class="panel">
           <div class="panel-h"><h3>Perangkat</h3><span id="dev-count" class="mono muted"></span></div>
           <ul id="devices" class="devices"></ul>
+          <p id="dev-verify" class="muted small" hidden>Cocokkan <b>kode verifikasi</b> di bawah nama perangkat. Harus sama di kedua layar. Jika beda, keluar dan buat ruang baru.</p>
           <p id="dev-empty" class="muted small">Belum ada perangkat lain. Scan QR di atas dari perangkat kedua.</p>
           <button id="btn-leave" class="btn ghost sm" type="button"><svg class="i"><use href="#i-logout"/></svg>Keluar ruang</button>
         </div>
@@ -260,7 +263,8 @@
   <div class="ask">
     <svg class="i xl"><use href="#i-phone"/></svg>
     <p><b id="ask-name"></b> ingin bergabung ke ruangmu.</p>
-    <p class="muted small">Izinkan hanya jika itu perangkatmu atau orang yang kamu kenal.</p>
+    <div class="sas-box"><span class="label mono">KODE VERIFIKASI</span><b id="ask-sas" class="sas mono"></b></div>
+    <p class="muted small">Pastikan kode ini sama dengan yang tampil di perangkat itu. Izinkan hanya jika itu perangkatmu atau orang yang kamu kenal.</p>
     <div class="row center"><button id="ask-no" class="btn" type="button">Tolak</button><button id="ask-yes" class="btn primary" type="button">Izinkan</button></div>
   </div>
 </dialog>
@@ -278,6 +282,22 @@
     <button id="prev-l" class="icon-btn" type="button" aria-label="Sebelumnya"><svg class="i"><use href="#i-left"/></svg></button>
     <span id="prev-pos" class="mono muted small"></span>
     <button id="prev-r" class="icon-btn" type="button" aria-label="Berikutnya"><svg class="i"><use href="#i-right"/></svg></button>
+  </div>
+</dialog>
+
+<dialog id="dlg-leave" class="dlg sm">
+  <div class="dlg-h"><h3>Keluar dari ruang?</h3></div>
+  <div class="leave">
+    <div id="lv-warn" class="warn" hidden>
+      <svg class="i"><use href="#i-alert"/></svg>
+      <div><b id="lv-n"></b><ul id="lv-list"></ul></div>
+    </div>
+    <p id="lv-text" class="muted"></p>
+    <div class="lv-actions">
+      <button id="lv-dl" class="btn primary" type="button" hidden><svg class="i"><use href="#i-down"/></svg>Unduh dulu</button>
+      <button id="lv-go" class="btn danger" type="button"><svg class="i"><use href="#i-logout"/></svg><span id="lv-go-t">Keluar &amp; hapus</span></button>
+      <button id="lv-cancel" class="btn ghost" type="button">Batal</button>
+    </div>
   </div>
 </dialog>
 

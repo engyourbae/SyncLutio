@@ -137,3 +137,12 @@ export function store(key, val) {
   } catch { /* penyimpanan diblokir */ }
   return val === undefined ? null : val;
 }
+
+/** Penyimpanan per-tab (sessionStorage): bertahan saat refresh, hilang saat tab ditutup. */
+export function sess(key, val) {
+  try {
+    if (val === undefined) return JSON.parse(sessionStorage.getItem('sl.' + key));
+    if (val === null) sessionStorage.removeItem('sl.' + key); else sessionStorage.setItem('sl.' + key, JSON.stringify(val));
+  } catch { /* diblokir */ }
+  return val === undefined ? null : val;
+}

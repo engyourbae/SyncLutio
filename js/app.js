@@ -1,5 +1,6 @@
 /* Pengendali UI SyncLutio. */
-import { $, $$, el, icon, formatBytes, formatClock, copyText, download, store, guessDeviceName, cleanLabel } from './util.js';
+import { $, $$, el, icon, formatBytes, formatClock, copyText, download, store, sess, guessDeviceName, cleanLabel } from './util.js';
+import * as db from './store.js';
 import { Room, normCode } from './rtc.js';
 import { makeQR, Scanner } from './qr.js';
 import { buildZip } from './zip.js';
@@ -13,6 +14,8 @@ const dirty = new Set();
 let pendingShare = [];
 let askQueue = [];
 let asking = null;
+let resuming = false;
+let snapTimer = null;
 
 /* ---------- pengaturan ---------- */
 const settings = {
@@ -30,6 +33,7 @@ function toast(msg, bad = false, ms = 3200) {
 function show(view) {
   for (const v of ['home', 'wait', 'room']) $('#view-' + v).hidden = v !== view;
   $('#foot-safe').hidden = view !== 'home';
+  $('#btn-leave-top').hidden = view !== 'room';
   if (view !== 'room') { $('#pill').hidden = true; }
   window.scrollTo({ top: 0 });
 }
@@ -46,7 +50,8 @@ function newRoom() {
   r.on('status', onStatus);
   r.on('peers', onPeers);
   r.on('item', (it, created) => { dirty.add(it.id); schedule(); if (created && it.dir === 'in') onIncoming(it); });
-  r.on('removed', id => { const n = nodes.get(id); if (n) { n.li.remove(); nodes.delete(id); } syncList(); });
+  r.on('removed', id => { const n = nodes.get(id); if (n) { n.li.remove(); nodes.delete(id); } db.del(id); syncList(); });
+  r.on('sas', l => { if (room?.status === 'waiting' && l.isHost && l.sas) waitUi('MENUNGGU PERSETUJUAN', 'Menunggu host mengizinkan…', `Kode verifikasi: ${l.sas}. Pastikan sama dengan yang tampil di layar host sebelum dia menekan Izinkan.`); });
   r.on('request', onRequest);
   r.on('gone', id => { askQueue = askQueue.filter(q => q.id !== id); if (asking?.id === id) { $('#dlg-ask').close(); asking = null; nextAsk(); } });
   r.on('notice', m => toast(m));
@@ -74,11 +79,16 @@ function waitUi(label, title, text) {
 
 function onStatus(s, info) {
   if (s === 'waiting') waitUi('MENUNGGU PERSETUJUAN', 'Menunggu host mengizinkan…', `Di perangkat host muncul permintaan "Izinkan" untuk ${room.code}. Mohon tunggu sebentar.`);
-  if (s === 'online') enterRoom();
-  if (s === 'error') { room?.leave(true); room = null; show('home'); toast(info || 'Terjadi kesalahan.', true, 5000); }
+  if (s === 'online') { resuming = false; $('#btn-wait-retry').hidden = true; enterRoom(); }
+  if (s === 'error') {
+    room?.leave(true); room = null;
+    if (resuming) { show('wait'); waitUi('GAGAL MENYAMBUNG', 'Belum bisa kembali ke ruang', info || 'Periksa koneksi internet lalu coba lagi.'); $('#btn-wait-retry').hidden = false; $('#btn-wait-cancel').textContent = 'Keluar & hapus'; return; }
+    show('home'); toast(info || 'Terjadi kesalahan.', true, 5000);
+  }
 }
 
 function enterRoom() {
+  if (!$('#view-room').hidden) { onPeers(); return; }
   show('room');
   const code = room.code;
   const tiles = $('#code-tiles');
@@ -89,7 +99,12 @@ function enterRoom() {
   $('#shared-tray').hidden = !pendingShare.length;
   onPeers();
   syncList();
+  saveSession();
+  clearInterval(snapTimer);
+  snapTimer = setInterval(saveSession, 3000);
 }
+
+function saveSession() { if (room && room.status === 'online') sess('room', room.snapshot()); }
 
 function onPeers() {
   if (!room || room.status !== 'online') return;
@@ -100,9 +115,12 @@ function onPeers() {
     el('span', { class: 'dev-i' }, icon(devIcon(d.name))),
     el('div', { class: 'dev-t' },
       el('div', { class: 'dev-n', text: d.name }),
-      el('div', { class: 'dev-s ' + (d.kind || ''), text: d.kind === 'local' ? 'SATU WIFI' : d.kind === 'direct' ? 'LANGSUNG' : d.kind === 'relay' ? 'RELAY' : 'MENGUKUR…' }))
+      el('div', { class: 'dev-s ' + (d.kind || ''), text: d.kind === 'local' ? 'SATU WIFI' : d.kind === 'direct' ? 'LANGSUNG' : d.kind === 'relay' ? 'RELAY' : 'MENGUKUR…' }),
+      el('div', { class: 'dev-v', text: d.sas ? 'KODE ' + d.sas : 'MEMVERIFIKASI…' }))
   )));
   $('#dev-empty').hidden = devs.length > 0;
+  $('#dev-verify').hidden = devs.length === 0;
+  saveSession();
   $('#dev-count').textContent = devs.length ? String(devs.length) : '';
   const pill = $('#pill');
   pill.hidden = false;
@@ -134,6 +152,7 @@ function nextAsk() {
   asking = askQueue.shift() || null;
   if (!asking) return;
   $('#ask-name').textContent = asking.name;
+  $('#ask-sas').textContent = asking.sas || '—';
   $('#dlg-ask').showModal();
 }
 $('#ask-yes').addEventListener('click', () => { const a = asking; asking = null; $('#dlg-ask').close(); a?.approve(); nextAsk(); });
@@ -144,11 +163,20 @@ $('#dlg-ask').addEventListener('cancel', e => e.preventDefault());
 function schedule() { if (!schedule.p) { schedule.p = true; requestAnimationFrame(flush); } }
 function flush() {
   schedule.p = false;
-  for (const id of dirty) { const it = room?.items.get(id); if (it) upsert(it); }
+  for (const id of dirty) { const it = room?.items.get(id); if (it) { upsert(it); persist(it); } }
   dirty.clear();
   syncList();
   wake(activeCount() > 0);
 }
+function persist(it) {
+  if (it.persisted || it.state !== 'done') return;
+  it.persisted = true;
+  const meta = { id: it.id, dir: it.dir, kind: it.kind, name: it.name, size: it.size, mime: it.mime, type: it.type, peerName: it.peerName, at: it.at, text: it.text, saved: !!it.saved };
+  const blob = it.kind !== 'file' ? null : it.dir === 'in' ? it.blob : (it.size <= 100e6 ? it.file : null);
+  db.save(meta, blob).catch(() => { if (!persist.warned) { persist.warned = true; toast('Penyimpanan penuh: riwayat mungkin tidak bertahan setelah refresh.', true, 5000); } });
+}
+function markSaved(it) { if (it.saved) return; it.saved = true; db.patch(it.id, { saved: true }); }
+
 function activeCount() { return room ? [...room.items.values()].filter(i => i.kind === 'file' && (i.state === 'active' || i.state === 'queue')).length : 0; }
 
 function syncList() {
@@ -197,7 +225,7 @@ function buildFile(it) {
     status: el('span'),
     fill: el('i'),
     prev: ibtn('eye', 'Preview', () => openPreview(it.id)),
-    dl: ibtn('down', 'Unduh', () => download(room.blobOf(it), it.name)),
+    dl: ibtn('down', 'Unduh', () => { download(room.blobOf(it), it.name); markSaved(it); }),
     cancel: ibtn('x', 'Batalkan', () => room.cancel(it.id)),
     del: ibtn('trash', 'Hapus dari daftar', () => room.remove(it.id))
   };
@@ -225,7 +253,7 @@ function updateFile(n, it) {
   else st = it.error || 'Gagal';
   refs.status.textContent = st;
   refs.status.className = bad ? 'st-err' : '';
-  const avail = ok || it.dir === 'out';
+  const avail = !!room.blobOf(it) && (ok || it.dir === 'out');
   refs.prev.hidden = !avail; refs.dl.hidden = !avail;
   refs.cancel.hidden = !active; refs.del.hidden = active;
   refs.thumb.classList.toggle('clk', avail);
@@ -246,7 +274,7 @@ function buildText(it) {
   const li = el('li', { class: 'item text ' + (it.dir === 'in' ? 'in' : 'out') },
     el('div', {}, body, meta),
     el('div', { class: 'acts' },
-      ibtn('copy', 'Salin teks', async () => toast((await copyText(it.text)) ? 'Teks disalin' : 'Gagal menyalin', false, 1800)),
+      ibtn('copy', 'Salin teks', async () => { const ok = await copyText(it.text); if (ok) markSaved(it); toast(ok ? 'Teks disalin' : 'Gagal menyalin', false, 1800); }),
       ibtn('trash', 'Hapus dari daftar', () => room.remove(it.id))));
   body.addEventListener('click', () => body.classList.toggle('open'));
   return { li, refs: {}, state: 'done' };
@@ -360,12 +388,67 @@ $('#code-tiles').addEventListener('click', async () => {
 });
 $('#btn-copylink').addEventListener('click', async () => toast((await copyText(joinUrl(room.code))) ? 'Tautan undangan disalin' : 'Gagal menyalin', false, 1800));
 $('#btn-share').addEventListener('click', () => navigator.share({ title: 'SyncLutio', text: `Gabung ruang SyncLutio ${room.code}`, url: joinUrl(room.code) }).catch(() => {}));
-$('#btn-leave').addEventListener('click', () => {
-  if (room.items.size && !confirm('Keluar dari ruang? File di sesi ini akan hilang dari perangkat ini.')) return;
-  leave();
+/* ---------- keluar: konfirmasi custom + hapus permanen ---------- */
+const dlgLeave = $('#dlg-leave');
+function unsaved() {
+  if (!room) return [];
+  return [...room.items.values()].filter(i => i.dir === 'in' && !i.saved && i.state === 'done' && (i.kind === 'text' || room.blobOf(i)));
+}
+function renderLeave() {
+  const un = unsaved();
+  $('#lv-warn').hidden = !un.length;
+  $('#lv-dl').hidden = !un.length;
+  if (un.length) {
+    const f = un.filter(i => i.kind === 'file').length, t = un.length - f;
+    $('#lv-n').textContent = `${[f && `${f} file`, t && `${t} teks`].filter(Boolean).join(' dan ')} belum kamu simpan`;
+    $('#lv-list').replaceChildren(...un.slice(0, 5).map(i => el('li', { text: i.kind === 'text' ? 'Teks: ' + i.text.slice(0, 40) : i.name })), ...(un.length > 5 ? [el('li', { text: `dan ${un.length - 5} lainnya…` })] : []));
+    $('#lv-text').textContent = 'Kalau keluar sekarang, semuanya hilang permanen dari perangkat ini dan tidak bisa diminta ulang. Unduh dulu agar aman.';
+    $('#lv-go-t').textContent = 'Keluar tanpa unduh';
+  } else {
+    $('#lv-text').textContent = 'Sambungan diputus, kode ruang ditutup, dan seluruh riwayat sesi dihapus permanen dari perangkat ini. File yang sudah kamu unduh tetap aman di perangkatmu.';
+    $('#lv-go-t').textContent = 'Keluar & hapus';
+  }
+}
+function openLeave() { if (!room) return; renderLeave(); if (!dlgLeave.open) dlgLeave.showModal(); }
+$('#btn-leave').addEventListener('click', openLeave);
+$('#btn-leave-top').addEventListener('click', openLeave);
+$('#lv-cancel').addEventListener('click', () => dlgLeave.close());
+$('#lv-go').addEventListener('click', async () => { dlgLeave.close(); await purge(); toast('Kamu sudah keluar. Semua riwayat dihapus permanen.', false, 4500); });
+$('#lv-dl').addEventListener('click', async e => {
+  const btn = e.currentTarget, un = unsaved();
+  btn.disabled = true;
+  try {
+    const entries = un.filter(i => i.kind === 'file').map(i => ({ name: i.name, blob: room.blobOf(i) }));
+    const texts = un.filter(i => i.kind === 'text');
+    if (texts.length) entries.push({ name: 'teks-masuk.txt', blob: new Blob([texts.map(t => `[${formatClock(t.at)}] ${t.peerName}\n${t.text}`).join('\n\n---\n\n')], { type: 'text/plain' }) });
+    if (entries.length === 1) download(entries[0].blob, entries[0].name);
+    else download(await buildZip(entries), `SyncLutio-${room.code}.zip`);
+    un.forEach(markSaved);
+    toast('Terunduh. Cek folder Unduhan.', false, 2500);
+  } catch (err) { toast(err.message || 'Gagal mengunduh', true); }
+  btn.disabled = false;
+  renderLeave();
 });
-function leave() { room?.leave(true); room = null; nodes.clear(); $('#items').replaceChildren(); wake(false); show('home'); }
-$('#btn-wait-cancel').addEventListener('click', leave);
+
+/** Hapus permanen: sambungan, memori, IndexedDB, sesi, cache Bagikan, tampilan. */
+async function purge() {
+  const r = room; room = null;
+  clearInterval(snapTimer);
+  askQueue = []; asking = null; resuming = false;
+  try { $('#dlg-ask').close(); $('#dlg-prev').close(); } catch { /* */ }
+  sess('room', null);
+  if (r) await r.exit().catch(() => {});
+  nodes.clear(); dirty.clear(); sel.clear(); pendingShare = [];
+  $('#items').replaceChildren(); $('#devices').replaceChildren(); $('#qr').replaceChildren(); $('#code-tiles').replaceChildren();
+  tin.value = ''; autosize();
+  await db.wipe();
+  try { await caches.delete('synclutio-share'); } catch { /* */ }
+  wake(false);
+  $('#btn-wait-retry').hidden = true; $('#btn-wait-cancel').textContent = 'Batal';
+  show('home');
+}
+$('#btn-wait-cancel').addEventListener('click', purge);
+$('#btn-wait-retry').addEventListener('click', () => location.reload());
 $('#btn-clear').addEventListener('click', () => {
   for (const it of [...room.items.values()]) if (!['active', 'queue'].includes(it.state)) room.remove(it.id);
 });
@@ -376,6 +459,7 @@ $('#btn-zip').addEventListener('click', async e => {
   try {
     const blob = await buildZip(list.map(i => ({ name: i.name, blob: i.blob })));
     download(blob, `SyncLutio-${room.code}.zip`);
+    list.forEach(markSaved);
   } catch (err) { toast(err.message || 'Gagal membuat ZIP', true); }
   btn.disabled = false;
 });
@@ -424,10 +508,10 @@ async function renderPreview() {
   $('#prev-meta').textContent = `${formatBytes(it.size)} · ${it.dir === 'in' ? 'dari ' : 'ke '}${it.peerName || 'perangkat'}`;
   $('#prev-pos').textContent = `${prevI + 1} / ${prevList.length}`;
   $('#prev-l').disabled = prevI === 0; $('#prev-r').disabled = prevI === prevList.length - 1;
-  $('#prev-dl').onclick = () => download(room.blobOf(it), it.name);
+  $('#prev-dl').onclick = () => { download(room.blobOf(it), it.name); markSaved(it); };
   const url = room.urlFor(it);
   const none = msg => st.replaceChildren(el('div', { class: 'prev-none' }, icon(kindIcon[it.type] || 'file', 'xl'), el('p', { text: msg }),
-    el('button', { class: 'btn primary', type: 'button', onclick: () => download(room.blobOf(it), it.name) }, icon('down'), 'Unduh file')));
+    el('button', { class: 'btn primary', type: 'button', onclick: () => { download(room.blobOf(it), it.name); markSaved(it); } }, icon('down'), 'Unduh file')));
   if (it.type === 'image') { const im = el('img', { src: url, alt: it.name }); im.onerror = () => none('Gambar ini tidak bisa ditampilkan browser.'); st.append(im); }
   else if (it.type === 'video') { const v = el('video', { src: url, controls: true, playsinline: true, preload: 'metadata' }); v.onerror = () => none('Format video ini tidak didukung browser. Unduh untuk memutarnya.'); st.append(v); }
   else if (it.type === 'audio') { const a = el('audio', { src: url, controls: true, preload: 'metadata' }); a.onerror = () => none('Format audio ini tidak didukung browser.'); st.append(el('div', { class: 'prev-audio' }, el('div', { class: 'disc' }, icon('music')), a)); }
@@ -515,5 +599,19 @@ function fromHash() {
   history.replaceState(null, '', location.pathname + location.search);
   if (!room) startJoin(m[1]);
 }
-readShared().then(fromHash);
-addEventListener('hashchange', fromHash);
+async function boot() {
+  const snap = sess('room');
+  if (!snap || !Room.valid(snap)) { sess('room', null); await db.wipe(); await readShared(); fromHash(); return; }
+  // sesi masih berjalan di tab ini: lanjutkan, jangan keluar
+  history.replaceState(null, '', location.pathname + location.search);
+  resuming = true;
+  show('wait');
+  waitUi('MENYAMBUNG KEMBALI', `Kembali ke ruang ${snap.code}…`, 'Sesimu dipertahankan. Hanya butuh beberapa detik.');
+  $('#btn-wait-cancel').textContent = 'Keluar & hapus';
+  const r = newRoom();
+  try { r.restore(await db.loadAll()); } catch { /* riwayat tidak terbaca */ }
+  await readShared();
+  try { await r.resume(snap); toast('Tersambung kembali. Riwayatmu masih ada.', false, 3500); } catch { /* status error sudah menampilkan pilihan */ }
+}
+boot();
+addEventListener('hashchange', () => { if (!sess('room')) fromHash(); });
