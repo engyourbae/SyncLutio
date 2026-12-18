@@ -2,7 +2,7 @@
   "id": "./",
   "name": "SyncLutio",
   "short_name": "SyncLutio",
-  "description": "Kirim file antar HP, laptop, dan iceboard secara langsung lewat QR atau kode ruang. Terenkripsi, tanpa akun, tanpa upload ke server.",
+  "description": "Kirim file antar HP, tablet, laptop, dan iceboard secara langsung lewat QR atau kode ruang. Terenkripsi, tanpa akun, tanpa upload ke server.",
   "lang": "id",
   "dir": "ltr",
   "start_url": "./?source=pwa",

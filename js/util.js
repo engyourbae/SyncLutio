@@ -63,9 +63,11 @@ export function cleanLabel(n, fallback = 'Perangkat') {
 
 export function guessDeviceName() {
   const ua = navigator.userAgent;
-  const os = /Android/.test(ua) ? 'Android' : /iPhone/.test(ua) ? 'iPhone' : /iPad/.test(ua) ? 'iPad'
+  const ipad = /iPad/.test(ua) || (/Macintosh/.test(ua) && navigator.maxTouchPoints > 1);
+  const tablet = ipad || (/Android/.test(ua) && !/Mobile/.test(ua)) || /Tablet|Silk/.test(ua);
+  const os = ipad ? 'iPad' : /iPhone/.test(ua) ? 'iPhone' : /Android/.test(ua) ? (tablet ? 'Tablet Android' : 'Android')
     : /Windows/.test(ua) ? 'Windows' : /CrOS/.test(ua) ? 'Chromebook' : /Mac OS/.test(ua) ? 'Mac'
-    : /Linux/.test(ua) ? 'Linux' : 'Perangkat';
+    : /Linux/.test(ua) ? 'Linux' : tablet ? 'Tablet' : 'Perangkat';
   const br = /Edg\//.test(ua) ? 'Edge' : /OPR\//.test(ua) ? 'Opera' : /Firefox\//.test(ua) ? 'Firefox'
     : /SamsungBrowser/.test(ua) ? 'Samsung' : /Chrome\//.test(ua) ? 'Chrome' : /Safari\//.test(ua) ? 'Safari' : '';
   return br ? `${os} · ${br}` : os;
@@ -122,7 +124,7 @@ export function download(blob, name) {
 
 export async function copyText(text) {
   try { await navigator.clipboard.writeText(text); return true; } catch { /* fallback */ }
-  const t = el('textarea', { style: 'position:fixed;opacity:0' });
+  const t = el('textarea', { class: 'clip-copy', 'aria-hidden': 'true' });
   t.value = text; document.body.append(t); t.select();
   let ok = false;
   try { ok = document.execCommand('copy'); } catch { /* ignore */ }

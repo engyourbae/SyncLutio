@@ -16,6 +16,7 @@ let askQueue = [];
 let asking = null;
 let resuming = false;
 let snapTimer = null;
+let qrAuto = false;
 
 /* ---------- pengaturan ---------- */
 const settings = {
@@ -25,20 +26,23 @@ const settings = {
 };
 
 /* ---------- util UI ---------- */
-function toast(msg, bad = false, ms = 3200) {
-  const t = el('div', { class: 'toast' + (bad ? ' bad' : ''), text: msg });
-  $('#toasts').append(t);
-  setTimeout(() => t.remove(), ms);
+function toast(msg, bad = false, ms = 2600) {
+  const box = $('#toasts');
+  while (box.children.length >= 3) box.firstChild.remove();
+  const t = el('div', { class: 'toast' + (bad ? ' bad' : '') }, icon(bad ? 'alert' : 'check'), el('span', { text: msg }));
+  box.append(t);
+  setTimeout(() => { t.classList.add('out'); setTimeout(() => t.remove(), 230); }, ms);
 }
 function show(view) {
   for (const v of ['home', 'wait', 'room']) $('#view-' + v).hidden = v !== view;
   $('#foot-safe').hidden = view !== 'home';
   $('#btn-leave-top').hidden = view !== 'room';
   if (view !== 'room') { $('#pill').hidden = true; }
+  refreshInstall();
   window.scrollTo({ top: 0 });
 }
 function joinUrl(code) { return `${location.origin}${location.pathname}#join=${code}`; }
-function devIcon(name) { return /iphone|android|ipad/i.test(name) ? 'phone' : /board|panel|ifp|tv/i.test(name) ? 'board' : 'laptop'; }
+function devIcon(name) { return /ipad|tablet/i.test(name) ? 'tablet' : /iphone|android|ponsel|\bhp\b/i.test(name) ? 'phone' : /board|panel|ifp|\btv\b/i.test(name) ? 'board' : 'laptop'; }
 const kindIcon = { image: 'image', video: 'video', audio: 'music', pdf: 'doc', text: 'doc', doc: 'doc', sheet: 'doc', slide: 'doc', archive: 'archive', app: 'file', other: 'file' };
 
 /* ---------- ruang ---------- */
@@ -90,6 +94,7 @@ function onStatus(s, info) {
 function enterRoom() {
   if (!$('#view-room').hidden) { onPeers(); return; }
   show('room');
+  qrAuto = false; accSet($('#qr-item'), true);
   const code = room.code;
   const tiles = $('#code-tiles');
   tiles.replaceChildren(...[...code].map(c => el('span', { text: c })));
@@ -120,6 +125,8 @@ function onPeers() {
   )));
   $('#dev-empty').hidden = devs.length > 0;
   $('#dev-verify').hidden = devs.length === 0;
+  $('#send-bar').hidden = devs.length < 2;
+  if (devs.length && !qrAuto) { qrAuto = true; accSet($('#qr-item'), false); }
   saveSession();
   $('#dev-count').textContent = devs.length ? String(devs.length) : '';
   const pill = $('#pill');
@@ -312,7 +319,7 @@ for (const id of ['in-files', 'in-media', 'in-cam']) {
 $('#drop').addEventListener('click', () => $('#in-files').click());
 $('#drop').addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); $('#in-files').click(); } });
 
-$('#pick-paste').addEventListener('click', async e => {
+$('#pick-paste')?.addEventListener('click', async e => {
   e.stopPropagation();
   try {
     const items = await navigator.clipboard.read();
@@ -410,7 +417,6 @@ function renderLeave() {
   }
 }
 function openLeave() { if (!room) return; renderLeave(); if (!dlgLeave.open) dlgLeave.showModal(); }
-$('#btn-leave').addEventListener('click', openLeave);
 $('#btn-leave-top').addEventListener('click', openLeave);
 $('#lv-cancel').addEventListener('click', () => dlgLeave.close());
 $('#lv-go').addEventListener('click', async () => { dlgLeave.close(); await purge(); toast('Kamu sudah keluar. Semua riwayat dihapus permanen.', false, 4500); });
@@ -539,6 +545,7 @@ $('#btn-settings').addEventListener('click', () => {
   $('#set-name').value = settings.name;
   $('#set-approve').checked = settings.approve;
   $('#set-strict').checked = settings.strict;
+  $$('input[name="theme"]').forEach(r => { r.checked = r.value === (document.documentElement.getAttribute('data-theme') || 'light'); });
   $('#dlg-set').showModal();
 });
 $('#set-form').addEventListener('submit', () => {
@@ -559,11 +566,28 @@ async function wake(on) {
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && activeCount() > 0) wake(true); });
 addEventListener('beforeunload', e => { if (activeCount() > 0) { e.preventDefault(); e.returnValue = ''; } });
 
-/* ---------- PWA ---------- */
+/* ---------- PWA: dialog pasang buatan sendiri ---------- */
 let installEvt = null;
-addEventListener('beforeinstallprompt', e => { e.preventDefault(); installEvt = e; $('#btn-install').hidden = false; });
-addEventListener('appinstalled', () => { $('#btn-install').hidden = true; toast('SyncLutio terpasang'); });
-$('#btn-install').addEventListener('click', async () => { if (!installEvt) return; installEvt.prompt(); await installEvt.userChoice.catch(() => {}); installEvt = null; $('#btn-install').hidden = true; });
+const standalone = matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
+const isIOS = /iPhone|iPad|iPod/.test(navigator.userAgent) || (/Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1);
+function refreshInstall() { $('#btn-install').hidden = standalone || !(installEvt || isIOS) || !$('#view-home') || $('#view-home').hidden; }
+addEventListener('beforeinstallprompt', e => { e.preventDefault(); installEvt = e; refreshInstall(); });
+addEventListener('appinstalled', () => { installEvt = null; refreshInstall(); toast('SyncLutio terpasang'); });
+$('#btn-install').addEventListener('click', () => {
+  $('#inst-ios').hidden = !!installEvt || !isIOS;
+  $('#inst-go').hidden = !installEvt;
+  $('#inst-no').textContent = installEvt ? 'Nanti saja' : 'Mengerti';
+  $('#dlg-install').showModal();
+});
+$('#inst-no').addEventListener('click', () => $('#dlg-install').close());
+$('#inst-go').addEventListener('click', async () => {
+  if (!installEvt) return;
+  $('#dlg-install').close();
+  installEvt.prompt();                       // konfirmasi akhir tetap milik browser, tidak bisa dihilangkan
+  const r = await installEvt.userChoice.catch(() => null);
+  installEvt = null; refreshInstall();
+  if (r?.outcome === 'dismissed') toast('Pemasangan dibatalkan');
+});
 
 if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost' || location.hostname === '127.0.0.1')) {
   navigator.serviceWorker.register('sw.js').catch(() => {});
@@ -590,6 +614,53 @@ async function readShared() {
   if (pendingShare.length) toast(`${pendingShare.length} file dari Bagikan siap. Buat atau gabung ruang, lalu tekan Kirim.`, false, 6000);
 }
 
+/* ---------- tema ---------- */
+function applyTheme(t) {
+  document.documentElement.setAttribute('data-theme', t);
+  document.querySelector('meta[name="theme-color"]')?.setAttribute('content', t === 'dark' ? '#0a0c0f' : '#ffffff');
+}
+$$('input[name="theme"]').forEach(r => r.addEventListener('change', () => { applyTheme(r.value); store('theme', r.value); }));
+
+/* ---------- accordion: satu terbuka, yang lain menutup ---------- */
+function accSet(item, open) {
+  if (!item) return;
+  item.classList.toggle('open', open);
+  item.querySelector('.acc-b')?.setAttribute('aria-expanded', String(open));
+  item.querySelector('.acc-p')?.toggleAttribute('inert', !open);
+}
+$$('.acc').forEach(acc => {
+  $$('.acc-i', acc).forEach(i => accSet(i, i.classList.contains('open')));
+  acc.addEventListener('click', e => {
+    const b = e.target.closest('.acc-b');
+    if (!b || !acc.contains(b)) return;
+    const item = b.closest('.acc-i');
+    const open = !item.classList.contains('open');
+    $$('.acc-i.open', acc).forEach(i => { if (i !== item) accSet(i, false); });
+    accSet(item, open);
+  });
+});
+
+/* ---------- tab beranda ---------- */
+function tab(name) {
+  for (const t of ['host', 'join']) {
+    $('#tab-' + t).setAttribute('aria-selected', String(t === name));
+    $('#pane-' + t).hidden = t !== name;
+  }
+  if (name === 'join') setTimeout(() => $('#code').focus({ preventScroll: true }), 50);
+}
+$('#tab-host').addEventListener('click', () => tab('host'));
+$('#tab-join').addEventListener('click', () => tab('join'));
+
+/* ---------- intro & siap ---------- */
+const intro = $('#intro');
+if (intro) {
+  const done = () => intro.remove();
+  intro.addEventListener('click', () => intro.classList.add('skipped'));
+  addEventListener('keydown', () => intro.classList.add('skipped'), { once: true });
+  setTimeout(done, 2900);
+}
+function ready() { document.documentElement.classList.add('app-ready'); }
+
 /* ---------- mulai ---------- */
 $('#ver').textContent = 'v' + CFG.version;
 $('#foot-safe').addEventListener('click', e => { e.preventDefault(); $('#aman').scrollIntoView({ behavior: 'smooth' }); });
@@ -601,11 +672,12 @@ function fromHash() {
 }
 async function boot() {
   const snap = sess('room');
-  if (!snap || !Room.valid(snap)) { sess('room', null); await db.wipe(); await readShared(); fromHash(); return; }
+  if (!snap || !Room.valid(snap)) { sess('room', null); ready(); refreshInstall(); await db.wipe(); await readShared(); fromHash(); return; }
   // sesi masih berjalan di tab ini: lanjutkan, jangan keluar
   history.replaceState(null, '', location.pathname + location.search);
   resuming = true;
   show('wait');
+  ready();
   waitUi('MENYAMBUNG KEMBALI', `Kembali ke ruang ${snap.code}…`, 'Sesimu dipertahankan. Hanya butuh beberapa detik.');
   $('#btn-wait-cancel').textContent = 'Keluar & hapus';
   const r = newRoom();
