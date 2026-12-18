@@ -398,9 +398,5 @@ html.no-intro .intro{display:none}
   .pane{padding:22px 16px 24px}
   .start-h{padding:14px 16px}
 }
-@media (prefers-reduced-motion:reduce){
-  *{animation:none!important;transition:none!important}
-  html{scroll-behavior:auto}
-  .intro{display:none}
-  .sk{background:var(--sunken)}
+/* animasi sengaja selalu aktif di semua perangkat, termasuk yang mematikan animasi di sistemnya */
 }

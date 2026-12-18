@@ -6,8 +6,7 @@
   var m = document.querySelector('meta[name="theme-color"]');
   if (m) m.setAttribute('content', t === 'dark' ? '#0a0c0f' : '#ffffff');
   try {
-    // intro hanya sekali per sesi tab, dan tidak saat refresh di dalam ruang
-    if (sessionStorage.getItem('sl.intro') || sessionStorage.getItem('sl.room')) d.classList.add('no-intro');
-    else sessionStorage.setItem('sl.intro', '1');
+    // intro selalu tampil, kecuali saat refresh di dalam ruang (supaya langsung kembali ke ruang)
+    if (sessionStorage.getItem('sl.room')) d.classList.add('no-intro');
   } catch (e) { /* abaikan */ }
 })();
