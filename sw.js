@@ -1,5 +1,5 @@
 /* SyncLutio service worker: cache shell agar bisa dibuka offline + penerima menu Bagikan (Android). */
-const V = 'synclutio-shell-v1.2.0';
+const V = 'synclutio-shell-v1.2.1';
 const SHARE = 'synclutio-share';
 const SHELL = [
   './', 'index.html', 'manifest.webmanifest', 'css/app.css',
@@ -10,7 +10,7 @@ const SHELL = [
 ];
 
 self.addEventListener('install', e => {
-  e.waitUntil(caches.open(V).then(c => c.addAll(SHELL)).then(() => self.skipWaiting()));
+  e.waitUntil(caches.open(V).then(c => c.addAll(SHELL.map(u => new Request(u, { cache: 'reload' })))).then(() => self.skipWaiting()));
 });
 
 self.addEventListener('activate', e => {
@@ -52,16 +52,16 @@ self.addEventListener('fetch', e => {
 
   if (req.mode === 'navigate') {
     e.respondWith(
-      fetch(req).then(r => { const c = r.clone(); caches.open(V).then(ch => ch.put('index.html', c)); return r; })
+      fetch(req, { cache: 'no-cache' }).then(r => { const c = r.clone(); caches.open(V).then(ch => ch.put('index.html', c)); return r; })
         .catch(() => caches.match('index.html'))
     );
     return;
   }
-  // stale-while-revalidate untuk aset statis
+  // jaringan dulu (selalu versi terbaru, lewati cache HTTP browser), cache hanya cadangan offline
   e.respondWith(
-    caches.match(req).then(hit => {
-      const net = fetch(req).then(r => { if (r.ok) { const c = r.clone(); caches.open(V).then(ch => ch.put(req, c)); } return r; }).catch(() => hit);
-      return hit || net;
-    })
+    fetch(req, { cache: 'no-cache' }).then(r => {
+      if (r.ok) { const c = r.clone(); caches.open(V).then(ch => ch.put(req, c)); }
+      return r;
+    }).catch(() => caches.match(req))
   );
 });
